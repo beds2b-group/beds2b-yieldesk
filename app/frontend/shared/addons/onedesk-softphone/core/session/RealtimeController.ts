@@ -38,6 +38,9 @@ export class RealtimeController {
   // ser líder) se descarta.
   private cycle = 0
   private running = false
+  // One-Desk cerró el canal (sesión caducada, rol cambiado…): al volver hay que releer el perfil,
+  // porque la sesión nueva puede traer otro rol.
+  private dropped = false
 
   constructor(deps: RealtimeControllerDependencies) {
     this.deps = deps
@@ -94,6 +97,11 @@ export class RealtimeController {
         if (!this.running) await this.deps.realtime.disconnect()
         return
       }
+      if (this.dropped) {
+        await this.refreshAgent()
+        if (cycle !== this.cycle) return
+        this.dropped = false
+      }
       this.deps.logger.info('Realtime channel connected', { attempt })
       this.setStatus('connected')
       this.colleaguesChanged()
@@ -105,6 +113,7 @@ export class RealtimeController {
 
   private handleClosed(code: SoftphoneErrorCode | null): void {
     if (!this.running) return
+    this.dropped = true
     this.cycle += 1
     this.retry(code ?? 'network', this.cycle, 0)
   }
@@ -139,6 +148,20 @@ export class RealtimeController {
   // es transferible (DECISIONES.md, transferencia #2).
   private colleaguesChanged(): void {
     this.deps.state.patch({ colleaguesRevision: this.deps.state.snapshot.colleaguesRevision + 1 })
+  }
+
+  // Antes de onConnected, para que la supervisión se cargue (o no) con el rol nuevo. Si falla, el
+  // canal sigue conectado con el perfil que había: no es motivo para volver a desconectar.
+  private async refreshAgent(): Promise<void> {
+    try {
+      const { profile, pauseReasons } = await this.deps.backend.getMe()
+      if (this.deps.state.snapshot.session.status !== 'active') return
+      this.deps.state.patch({ session: { status: 'active', agent: profile }, pauseReasons })
+    } catch (error) {
+      this.deps.logger.warn('Agent profile refresh failed', {
+        code: asSoftphoneError(error, 'backend').code,
+      })
+    }
   }
 
   private setStatus(realtime: RealtimeStatus): void {

@@ -41,13 +41,17 @@ export interface SignalRRealtimeChannelOptions {
   logger: Logger
 }
 
-const statusCodeOf = (error: unknown): number | null =>
-  typeof error === 'object' &&
-  error !== null &&
-  'statusCode' in error &&
-  typeof error.statusCode === 'number'
-    ? error.statusCode
-    : null
+// El HttpError del SDK lleva `statusCode`, pero la negociación lo envuelve en un
+// FailedToNegotiateWithServerError que solo conserva el texto («…: Status code '401'»). Sin leerlo
+// de ahí, un 401 al negociar se tomaría por `network` y nunca se renovaría la sesión (P32).
+const statusCodeInMessage = /Status code '(\d{3})'/
+
+const statusCodeOf = (error: unknown): number | null => {
+  if (typeof error !== 'object' || error === null) return null
+  if ('statusCode' in error && typeof error.statusCode === 'number') return error.statusCode
+  const match = error instanceof Error ? statusCodeInMessage.exec(error.message) : null
+  return match ? Number(match[1]) : null
+}
 
 // La negociación responde 401 sin sesión de One-Desk y 403 si el agente está desactivado; cualquier
 // otro fallo (sin red, proxy sin WebSocket…) es `network`.

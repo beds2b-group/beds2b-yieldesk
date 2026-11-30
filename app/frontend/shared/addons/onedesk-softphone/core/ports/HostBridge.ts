@@ -8,8 +8,8 @@ export type HostInterface = 'classic' | 'desktop' | 'standalone'
 // Órdenes que el anfitrión puede dar al teléfono: lista cerrada (architecture.md §8.1).
 export type HostCommand = 'answer' | 'reject' | 'hangup'
 
-// Agente con sesión en el anfitrión. [VERIFICAR] el campo de Zammad que identifica al agente
-// (architecture.md §11).
+// Agente con sesión en el anfitrión, identificado por su login de Zammad: en la clásica, el de
+// `App.User.current()` (architecture.md §11).
 export interface HostAgent {
   login: string
   displayName: string
