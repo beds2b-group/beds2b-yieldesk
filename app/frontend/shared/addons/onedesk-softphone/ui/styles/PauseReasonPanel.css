@@ -1,0 +1,84 @@
+/* Copyright (C) 2026 Beds2B. Generado por zammad:sync desde beds2b-softphone: no editar aquí. Licencia MIT (LICENSE de beds2b-softphone). Se incluye en esta versión modificada de Zammad, distribuida bajo AGPL-3.0. Ver MODIFICATIONS.md. */
+
+.sp-pause-panel {
+  position: absolute;
+  top: 52px;
+  left: 0;
+  right: 0;
+  z-index: 10;
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 6px;
+  padding: 8px;
+  background: var(--sp-color-surface);
+  border: 1px solid var(--sp-color-border);
+  border-radius: var(--sp-radius-button);
+  box-shadow: var(--sp-shadow-menu);
+}
+
+.sp-pause-panel__reason {
+  height: 44px;
+  padding: 0;
+  border: 2px solid transparent;
+  border-radius: 9px;
+  font-size: 22px;
+  background: var(--sp-color-surface-2);
+}
+
+.sp-pause-panel__reason:hover {
+  background: var(--sp-color-surface-hover);
+}
+
+.sp-pause-panel--note {
+  grid-template-columns: 1fr;
+}
+
+.sp-pause-panel__note-label {
+  margin: 0;
+  font-size: 12px;
+  font-weight: bold;
+}
+
+.sp-pause-panel__note-input {
+  height: 32px;
+  padding: 0 8px;
+  border: 1px solid var(--sp-color-border);
+  border-radius: 6px;
+  font: inherit;
+  background: var(--sp-color-surface-2);
+}
+
+.sp-pause-panel__note-hint {
+  margin: 0;
+  font-size: 10px;
+  opacity: 0.75;
+}
+
+.sp-pause-panel__note-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 6px;
+}
+
+.sp-pause-panel__note-cancel,
+.sp-pause-panel__note-confirm {
+  height: 30px;
+  padding: 0 12px;
+  border: 0;
+  border-radius: 6px;
+  font-weight: bold;
+  background: var(--sp-color-surface-2);
+}
+
+.sp-pause-panel__note-confirm:disabled {
+  opacity: 0.5;
+}
+
+.sp-pause-panel__name {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 10px;
+  font-weight: bold;
+}

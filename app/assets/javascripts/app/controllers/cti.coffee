@@ -1,7 +1,3 @@
-# Modificado por Beds2B el 2026-07-06: botones de aceptar y rechazar del widget
-# de llamada conectados al softphone (sendSoftphoneCommand).
-# Lista completa de cambios sobre Zammad en MODIFICATIONS.md.
-
 class App.CTI extends App.Controller
   @extend App.PopoverProvidable
   @registerPopovers 'User'
@@ -56,12 +52,6 @@ class App.CTI extends App.Controller
         if user_id
           user = App.User.find(user_id)
         @newTicket(user)
-      )
-      $('.call-widget').find('.js-acceptCall').on('click', =>
-        @sendSoftphoneCommand('answer-call')
-      )
-      $('.call-widget').find('.js-rejectCall').on('click', =>
-        @sendSoftphoneCommand('reject-call')
       )
     )
     @controllerBind('auth', (data) =>
@@ -245,12 +235,6 @@ class App.CTI extends App.Controller
       #container: @el.closest('.content')
       callback: @ticketNew
     )
-  
-  acceptCall: (user) =>
-    if user
-      @navigate("ticket/create/customer/#{user.id}")
-      return
-    @navigate('ticket/create')
 
   ticketNew: (customer) ->
     @navigate "#ticket/create/customer/#{customer.id}"
@@ -292,21 +276,6 @@ class App.CTI extends App.Controller
 
   currentPosition: =>
     @$('.main').scrollTop()
-
-  sendSoftphoneCommand: (action) ->
-    iframe = document.getElementById('saraphone_iframe')
-
-    if !iframe? || !iframe.contentWindow?
-      console.warn(__('No se encontró el iframe de SaraPhone'))
-      return
-
-    iframe.contentWindow.postMessage(
-      {
-        source: 'zammad'
-        action: action
-      },
-      'https://beds2b-softphone.senator.tools'
-    )
 
 class WidgetAvatar extends App.ControllerObserver
   @extend App.PopoverProvidable
