@@ -1,0 +1,170 @@
+name: Build, scan and deploy to GKE
+
+on:
+  push:
+    branches:
+      - main
+      - develop
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: deploy-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build-and-push:
+    name: Build and push image
+    environment: ${{ github.ref_name == 'main' && 'production' || 'develop' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Set Image URI
+        run: |
+          IMAGE_URI="${{ secrets.GCP_LOCATION }}-docker.pkg.dev/${{ secrets.GCP_PROJECT_ID }}/${{ secrets.GCP_ARTIFACT_REPO }}/${{ github.event.repository.name }}"
+          echo "IMAGE_URI=${IMAGE_URI}" >> $GITHUB_ENV
+
+      - name: Authenticate with Google Cloud
+        uses: google-github-actions/auth@v2
+        with:
+          credentials_json: ${{ secrets.GCP_DEPLOY_SA }}
+
+      - name: Set up Google Cloud SDK
+        uses: google-github-actions/setup-gcloud@v2
+
+      - name: Configure Docker for Artifact Registry
+        run: |
+          gcloud auth configure-docker ${{ secrets.GCP_LOCATION }}-docker.pkg.dev
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Build and push Docker image
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: ./Dockerfile
+          push: true
+          build-args: |
+            COMMIT_SHA=${{ github.sha }}
+          tags: |
+            ${{ env.IMAGE_URI }}:latest
+            ${{ env.IMAGE_URI }}:${{ github.sha }}
+          cache-from: type=gha,scope=zammad-build
+          cache-to: type=gha,mode=min,scope=zammad-build
+
+  security-scan:
+    name: Container security scan
+    needs: build-and-push
+    environment: ${{ github.ref_name == 'main' && 'production' || 'develop' }}
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Set Image URI
+        run: |
+          IMAGE_URI="${{ secrets.GCP_LOCATION }}-docker.pkg.dev/${{ secrets.GCP_PROJECT_ID }}/${{ secrets.GCP_ARTIFACT_REPO }}/${{ github.event.repository.name }}"
+          echo "IMAGE_URI=${IMAGE_URI}" >> $GITHUB_ENV
+
+      - name: Authenticate with Google Cloud
+        uses: google-github-actions/auth@v2
+        with:
+          credentials_json: ${{ secrets.GCP_DEPLOY_SA }}
+
+      - name: Set up Google Cloud SDK
+        uses: google-github-actions/setup-gcloud@v2
+
+      - name: Configure Docker for Artifact Registry
+        run: |
+          gcloud auth configure-docker ${{ secrets.GCP_LOCATION }}-docker.pkg.dev
+
+      - name: Run Trivy vulnerability scan
+        uses: aquasecurity/trivy-action@v0.36.0
+        with:
+          image-ref: ${{ env.IMAGE_URI }}:${{ github.sha }}
+          format: 'table'
+          output: 'trivy-report.txt'
+          severity: 'CRITICAL,HIGH'
+          ignore-unfixed: true
+          exit-code: ${{ github.ref_name == 'main' && '1' || '0' }}
+
+      - name: Publish scan summary
+        if: always()
+        run: |
+          echo "### Trivy Security Scan: \`${{ github.event.repository.name }}\`" >> $GITHUB_STEP_SUMMARY
+          if [ -f "trivy-report.txt" ]; then
+            echo '```text' >> $GITHUB_STEP_SUMMARY
+            cat trivy-report.txt >> $GITHUB_STEP_SUMMARY
+            echo '```' >> $GITHUB_STEP_SUMMARY
+          else
+            echo "No scan report generated." >> $GITHUB_STEP_SUMMARY
+          fi
+
+  deploy-gitops:
+    name: Deploy to GKE via ArgoCD
+    needs: [build-and-push, security-scan]
+    environment: ${{ github.ref_name == 'main' && 'production' || 'develop' }}
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Set Environment Name
+        run: |
+          if [ "${{ github.ref_name }}" == "main" ]; then
+            echo "PROJ_ENV=prod" >> $GITHUB_ENV
+          else
+            echo "PROJ_ENV=dev" >> $GITHUB_ENV
+          fi
+
+      - name: Authenticate with Google Cloud
+        uses: google-github-actions/auth@v2
+        with:
+          credentials_json: ${{ secrets.GCP_DEPLOY_SA }}
+
+      - name: Set up Google Cloud SDK
+        uses: google-github-actions/setup-gcloud@v2
+
+      - name: Checkout ArgoCD repository
+        uses: actions/checkout@v4
+        with:
+          repository: "${{ secrets.ARGOCD_REPOSITORY }}"
+          ref: 'main'
+          ssh-key: "${{ secrets.GH_GCP_K8S_DEPLOYMENTS_DEPLOY_KEY }}"
+          path: "${{ secrets.ARGOCD_ROOT_PATH }}"
+
+      - name: Setup Kustomize
+        uses: imranismail/setup-kustomize@v3
+
+      - name: Update GitOps manifests with immutable digest
+        run: |
+          cd "${{ secrets.ARGOCD_ROOT_PATH }}"
+          OVERLAY_DIR="apps/beone-desk/${{ github.event.repository.name }}/overlays/${{ env.PROJ_ENV }}"
+          VALUES_FILE="${OVERLAY_DIR}/values/zammad.yaml"
+          IMAGE_URI="${{ secrets.GCP_LOCATION }}-docker.pkg.dev/${{ secrets.GCP_PROJECT_ID }}/${{ secrets.GCP_ARTIFACT_REPO }}/${{ github.event.repository.name }}"
+
+          if [ ! -d "$OVERLAY_DIR" ]; then
+            echo "Overlay directory ${OVERLAY_DIR} does not exist yet. Skipping GitOps update."
+            exit 0
+          fi
+
+          IMAGE_DIGEST=$(gcloud artifacts docker images describe "${IMAGE_URI}:${{ github.sha }}" --format='value(image_summary.digest)')
+
+          # 1. Mantener image.tag como referencia informativa del commit
+          yq -i '.image.tag = "${{ github.sha }}"' "$VALUES_FILE"
+
+          # 2. Fijar digest inmutable en kustomization.yaml
+          cd "$OVERLAY_DIR"
+          kustomize edit set image "${IMAGE_URI}=${IMAGE_URI}@${IMAGE_DIGEST}"
+
+      - name: Commit and push changes
+        run: |
+          cd "${{ secrets.ARGOCD_ROOT_PATH }}"
+          git config --global user.email "actions@github.com"
+          git config --global user.name "GitHub Actions"
+          git add .
+          git diff-index --quiet HEAD || git commit -m "chore(${{ github.event.repository.name }}): bump ${{ env.PROJ_ENV }} to ${{ github.sha }} with immutable digest"
+          git push origin main

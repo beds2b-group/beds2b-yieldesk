@@ -1,5 +1,6 @@
 # Skip some content to avoid blowing up images with unneeded data.
 .git/
+.github/
 .yarn/cache
 config/database.yml
 node_modules
